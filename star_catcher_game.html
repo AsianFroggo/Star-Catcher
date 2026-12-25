@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Star Catcher — Arcade Game</title>
+<style>
+  :root { color-scheme: dark; --bg:#101735; --panel:#182449; --line:#34446f; --accent:#8b6cff; --text:#f7f7ff; }
+  * { box-sizing:border-box; }
+  body { margin:0; min-height:100vh; display:grid; place-items:center; padding:16px;
+    background:radial-gradient(circle at 50% 0%,#263b70,#0c1229 70%); color:var(--text);
+    font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; }
+  .app { width:min(100%,560px); border:1px solid #40517f; border-radius:22px; padding:16px;
+    background:linear-gradient(160deg,#1b2850,#111a38); box-shadow:0 18px 60px #0008; }
+  header { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:12px; }
+  h1 { font-size:clamp(21px,5vw,30px); margin:0; letter-spacing:.4px; }
+  .subtitle { color:#b9c6ed; font-size:12px; margin-top:3px; }
+  .stats { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-bottom:10px; }
+  .stat { text-align:center; background:#0c1531; border:1px solid var(--line); border-radius:13px; padding:8px 4px; }
+  .stat small { display:block; color:#aebce4; font-size:10px; letter-spacing:1px; }
+  .stat strong { display:block; font-size:clamp(18px,5vw,24px); margin-top:2px; }
+  .board-wrap { position:relative; overflow:hidden; border:1px solid #40517f; border-radius:16px; background:#111a3a; }
+  canvas { display:block; width:100%; height:auto; touch-action:none; }
+  .overlay { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center;
+    text-align:center; padding:20px; background:#101735dc; }
+  .overlay h2 { font-size:clamp(26px,7vw,38px); margin:8px 0; }
+  .overlay p { max-width:300px; color:#d2dcfa; font-size:14px; line-height:1.5; margin:0 0 16px; }
+  .mascot { font-size:56px; }
+  .toolbar { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+  button { border:1px solid #53648f; border-radius:12px; padding:11px 14px; min-height:44px;
+    background:#202f59; color:white; font-weight:750; font-size:14px; cursor:pointer; touch-action:manipulation; }
+  button:active { transform:scale(.97); }
+  button:focus-visible { outline:3px solid #c6baff; outline-offset:2px; }
+  button.primary { background:var(--accent); border-color:var(--accent); }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  .toolbar .grow { flex:1; }
+  .controls { display:grid; grid-template-columns:1fr auto 1fr; align-items:center; gap:10px; margin-top:10px; }
+  .move { font-size:24px; min-height:58px; }
+  .hint { text-align:center; font-size:11px; color:#b9c6ed; line-height:1.4; }
+  .help { color:#b9c6ed; font-size:12px; text-align:center; margin:12px 0 0; }
+  @media (max-width:390px) { .app{padding:11px}.toolbar button{flex:1}.controls{gap:6px}.move{min-width:0;padding:8px} }
+</style>
+</head>
+<body>
+<main class="app">
+  <header>
+    <div><h1>⭐ Star Catcher</h1><div class="subtitle">Catch stars. Dodge bombs. Beat your best!</div></div>
+    <button id="soundBtn" aria-label="Toggle sound" title="Toggle sound">🔊 Sound</button>
+  </header>
+
+  <section class="stats" aria-label="Game statistics">
+    <div class="stat"><small>SCORE</small><strong id="score">0</strong></div>
+    <div class="stat"><small>LIVES</small><strong id="lives">❤️❤️❤️</strong></div>
+    <div class="stat"><small>BEST</small><strong id="best">0</strong></div>
+  </section>
+
+  <div class="board-wrap">
+    <canvas id="game" width="520" height="590" aria-label="Game area. Move the basket to catch stars and avoid bombs."></canvas>
+    <div class="overlay" id="overlay">
+      <div class="mascot">🧺</div>
+      <h2 id="overlayTitle">STAR CATCHER</h2>
+      <p id="overlayText">Catch ⭐ stars for 10 points each. Avoid 💣 bombs. You have 3 lives. Ready?</p>
+      <button class="primary" id="playBtn">▶ Play Game</button>
+    </div>
+  </div>
+
+  <div class="toolbar">
+    <button class="grow" id="pauseBtn" disabled>⏸ Pause</button>
+    <button class="grow" id="restartBtn">↻ Restart</button>
+    <button class="grow" id="helpBtn">❔ How to Play</button>
+  </div>
+
+  <div class="controls" aria-label="Touch movement controls">
+    <button class="move" id="leftBtn" aria-label="Move left">◀</button>
+    <div class="hint">DRAG THE BASKET<br>OR HOLD THE ARROWS</div>
+    <button class="move" id="rightBtn" aria-label="Move right">▶</button>
+  </div>
+  <p class="help">⭐ +10 points &nbsp; • &nbsp; 💣 Avoid bombs &nbsp; • &nbsp; ❤️ 3 lives</p>
+</main>
+
+<script>
+(() => {
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const $ = id => document.getElementById(id);
+  const W = 520, H = 590;
+  let score=0, lives=3, best=0, running=false, paused=false, frame=0, last=0, raf=0;
+  let items=[], particles=[], held=0, dragging=false, soundOn=true, audioCtx=null;
+  const player={x:W/2,y:520};
+  const stars=Array.from({length:75},()=>({x:Math.random()*W,y:Math.random()*H,r:Math.random()*2+0.5,a:Math.random()*6}));
+  try { best=Number(localStorage.getItem('starCatcherBest'))||0; } catch(e) {}
+  $('best').textContent=best;
+
+  function beep(freq=650,duration=.07) {
+    if(!soundOn) return;
+    try {
+      audioCtx ||= new (window.AudioContext||window.webkitAudioContext)();
+      const osc=audioCtx.createOscillator(), gain=audioCtx.createGain();
+      osc.frequency.value=freq; osc.type='sine'; gain.gain.value=.045;
+      osc.connect(gain); gain.connect(audioCtx.destination); osc.start();
+      gain.gain.exponentialRampToValueAtTime(.001,audioCtx.currentTime+duration);
+      osc.stop(audioCtx.currentTime+duration);
+    } catch(e) {}
+  }
+  function updateUI() {
+    $('score').textContent=score;
+    $('lives').textContent='❤️'.repeat(lives)+'🖤'.repeat(3-lives);
+    $('best').textContent=best;
+  }
+  function background() {
+    ctx.fillStyle='#111a3a'; ctx.fillRect(0,0,W,H);
+    stars.forEach(s=>{
+      ctx.globalAlpha=.3+Math.sin(frame*.035+s.a)*.25;
+      ctx.fillStyle='#fff'; ctx.beginPath(); ctx.arc(s.x,s.y,s.r,0,Math.PI*2); ctx.fill();
+    });
+    ctx.globalAlpha=1;
+    ctx.fillStyle='#26365d'; ctx.fillRect(0,H-12,W,12);
+    ctx.fillStyle='#526ba2'; ctx.fillRect(0,H-12,W,3);
+  }
+  function draw() {
+    background();
+    items.forEach(o=>{
+      ctx.save(); ctx.translate(o.x,o.y); ctx.rotate(o.rot);
+      ctx.font='34px system-ui'; ctx.textAlign='center'; ctx.textBaseline='middle';
+      ctx.fillText(o.bomb?'💣':'⭐',0,0); ctx.restore();
+    });
+    particles.forEach(p=>{
+      ctx.globalAlpha=Math.max(0,p.life/24); ctx.fillStyle=p.color; ctx.fillRect(p.x,p.y,5,5);
+    });
+    ctx.globalAlpha=1;
+    ctx.font='65px system-ui'; ctx.textAlign='center'; ctx.textBaseline='middle'; ctx.fillText('🧺',player.x,player.y);
+    if(running&&!paused) { ctx.fillStyle='#ffffff88'; ctx.font='14px system-ui'; ctx.fillText('CATCH THE STARS!',W/2,29); }
+    if(paused) { ctx.fillStyle='#ffffffdd'; ctx.font='bold 34px system-ui'; ctx.fillText('PAUSED',W/2,H/2); }
+  }
+  function spawn() {
+    const bomb=Math.random()<Math.min(.29,.13+score/1800);
+    items.push({x:28+Math.random()*(W-56),y:-35,v:2.1+Math.random()*1.3+score/220,bomb,rot:0});
+  }
+  function burst(x,y,color) {
+    for(let i=0;i<12;i++) particles.push({x,y,vx:(Math.random()-.5)*6,vy:(Math.random()-.5)*6,life:24,color});
+  }
+  function showOverlay(title,message,buttonText='▶ Play Game') {
+    $('overlayTitle').textContent=title; $('overlayText').textContent=message;
+    $('playBtn').textContent=buttonText; $('overlay').style.display='flex';
+  }
+  function start() {
+    cancelAnimationFrame(raf);
+    score=0; lives=3; items=[]; particles=[]; frame=0; player.x=W/2; held=0;
+    paused=false; running=true; updateUI(); $('overlay').style.display='none';
+    $('pauseBtn').disabled=false; $('pauseBtn').textContent='⏸ Pause';
+    last=performance.now(); raf=requestAnimationFrame(tick);
+  }
+  function gameOver() {
+    running=false; paused=false; cancelAnimationFrame(raf); held=0;
+    if(score>best) { best=score; try{localStorage.setItem('starCatcherBest',best);}catch(e){} }
+    updateUI(); $('pauseBtn').disabled=true; $('pauseBtn').textContent='⏸ Pause';
+    showOverlay('GAME OVER!',`You scored ${score} points! ${score>=100?'Amazing catching! 🏆':'Give it another try! 🌟'}`,'↻ Play Again');
+    draw();
+  }
+  function tick(t) {
+    if(!running||paused) return;
+    const dt=Math.min((t-last)/16.67||1,2); last=t; frame++;
+    if(held) player.x+=held*5.8*dt;
+    player.x=Math.max(40,Math.min(W-40,player.x));
+    if(frame%Math.max(17,48-Math.floor(score/80))===0) spawn();
+    items.forEach(o=>{
+      o.y+=o.v*dt; o.rot+=.025*dt;
+      if(o.y>player.y-29&&o.y<player.y+32&&Math.abs(o.x-player.x)<46) {
+        if(o.bomb) { lives--; burst(o.x,o.y,'#ff6475'); beep(160,.16); }
+        else { score+=10; burst(o.x,o.y,'#ffdf68'); beep(780,.07); }
+        o.remove=true; updateUI();
+      } else if(o.y>H+35) o.remove=true;
+    });
+    items=items.filter(o=>!o.remove);
+    particles.forEach(p=>{p.x+=p.vx*dt;p.y+=p.vy*dt;p.life-=dt;});
+    particles=particles.filter(p=>p.life>0);
+    draw();
+    if(lives<=0) { gameOver(); return; }
+    raf=requestAnimationFrame(tick);
+  }
+  function togglePause() {
+    if(!running) return;
+    paused=!paused; held=0;
+    $('pauseBtn').textContent=paused?'▶ Resume':'⏸ Pause';
+    if(paused) draw();
+    else {last=performance.now();raf=requestAnimationFrame(tick);}
+  }
+  function moveTo(e) {
+    if(!running||paused) return;
+    const r=canvas.getBoundingClientRect();
+    player.x=Math.max(40,Math.min(W-40,(e.clientX-r.left)/r.width*W));
+  }
+  canvas.addEventListener('pointerdown',e=>{dragging=true;canvas.setPointerCapture(e.pointerId);moveTo(e);});
+  canvas.addEventListener('pointermove',e=>{if(dragging)moveTo(e);});
+  ['pointerup','pointercancel','lostpointercapture'].forEach(ev=>canvas.addEventListener(ev,()=>dragging=false));
+
+  function bindDirection(id,dir) {
+    const b=$(id);
+    b.addEventListener('pointerdown',e=>{e.preventDefault();if(running&&!paused){held=dir;b.setPointerCapture(e.pointerId);}});
+    ['pointerup','pointercancel','lostpointercapture'].forEach(ev=>b.addEventListener(ev,()=>{if(held===dir)held=0;}));
+  }
+  bindDirection('leftBtn',-1); bindDirection('rightBtn',1);
+  window.addEventListener('keydown',e=>{
+    if(e.key==='ArrowLeft'||e.key==='ArrowRight') {e.preventDefault();if(running&&!paused)held=e.key==='ArrowLeft'?-1:1;}
+    if(e.key===' '){e.preventDefault();togglePause();}
+  });
+  window.addEventListener('keyup',e=>{if(e.key==='ArrowLeft'||e.key==='ArrowRight')held=0;});
+  $('playBtn').addEventListener('click',start);
+  $('restartBtn').addEventListener('click',start);
+  $('pauseBtn').addEventListener('click',togglePause);
+  $('soundBtn').addEventListener('click',()=>{
+    soundOn=!soundOn; $('soundBtn').textContent=soundOn?'🔊 Sound':'🔇 Muted';
+    $('soundBtn').setAttribute('aria-label',soundOn?'Mute sound':'Enable sound');
+    if(soundOn)beep(600);
+  });
+  $('helpBtn').addEventListener('click',()=>{
+    if(running&&!paused) togglePause();
+    showOverlay('HOW TO PLAY','Drag the basket, or hold ◀ and ▶ to move. Catch ⭐ for 10 points. Avoid 💣 or lose a life. You get 3 lives!','▶ Resume / Play');
+    $('playBtn').onclick=()=>{
+      $('playBtn').onclick=null;
+      if(running){$('overlay').style.display='none';paused=false;$('pauseBtn').textContent='⏸ Pause';last=performance.now();raf=requestAnimationFrame(tick);}
+      else start();
+    };
+  });
+  draw();
+})();
+</script>
+</body>
+</html>
